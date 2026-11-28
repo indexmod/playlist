@@ -19,6 +19,11 @@ body::before{content:"";position:fixed;inset:-10%;pointer-events:none;z-index:0;
   font: 900 12px Arial, sans-serif;
 }
 .utility-hint { margin: 0; }
+.moderator-link {
+  margin-inline-start: .25em;
+  color: inherit;
+  text-decoration: none;
+}
 .utility-links {
   display: flex;
   justify-content: flex-end;
@@ -110,14 +115,8 @@ body::before{content:"";position:fixed;inset:-10%;pointer-events:none;z-index:0;
   outline: 2px solid #000;
   outline-offset: -3px;
 }
-#app .header-program { justify-content: flex-start; gap: .45em; }
+#app .header-program { justify-content: flex-start; }
 #program-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.moderator-link {
-  flex-shrink: 0;
-  color: inherit;
-  font-size: .75em;
-  text-underline-offset: .14em;
-}
 @media (max-width: 520px) {
   #app .info { font-size: clamp(10px, 2.55vw, 13px); }
 }
