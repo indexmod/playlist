@@ -567,6 +567,26 @@ function tick(){
   sync();
 }
 async function settings(){let password=window.prompt('Пароль для настроек');if(password===null)return;let bytes=new TextEncoder().encode(password),digest=await crypto.subtle.digest('SHA-256',bytes),hash=[...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,'0')).join('');if(hash!==SETTINGS_PASSWORD_HASH){note('Неверный пароль',true);return}let f=$('#settings-form'),a;for(a in state.settings)if(f.elements[a])f.elements[a].value=state.settings[a];$('#settings').showModal()}$('#settings-button').onclick=settings;$('#settings-form').onsubmit=async e=>{if(e.submitter?.value==='cancel')return;e.preventDefault();let f=e.currentTarget,x=Object.fromEntries(new FormData(f));writeKey=x.writeKey||writeKey;delete x.writeKey;try{Intl.DateTimeFormat(undefined,{timeZone:x.timezone})}catch{note('Неизвестный часовой пояс',true);return}x.idDuration=+x.idDuration;if(await saveSettings(x))$('#settings').close()};$('#export-data').onclick=()=>{let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));a.download='radio-schedule.json';a.click()};
+const quietEnter=$('#quiet-enter'), quietExit=$('#quiet-exit'), quietScreen=$('#quiet-screen');
+function setQuietMode(enabled){
+  const app=$('#app');
+  if(enabled){
+    quietScreen.hidden=false;
+    quietExit.focus({preventScroll:true});
+    app.inert=true;
+  }else{
+    app.inert=false;
+    quietEnter.focus({preventScroll:true});
+    quietScreen.hidden=true;
+  }
+  document.body.classList.toggle('radio-quiet',enabled);
+}
+quietEnter.onclick=()=>setQuietMode(true);
+quietExit.onclick=()=>setQuietMode(false);
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&!quietScreen.hidden)setQuietMode(false);
+});
+
 function stopPlayback() {
   playing = false;
   youtubeSource = null;
