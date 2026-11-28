@@ -586,7 +586,10 @@ function setQuietMode(enabled){
   }
   document.body.classList.toggle('radio-quiet',enabled);
 }
-quietEnter.onclick=()=>setQuietMode(true);
+quietEnter.onclick=()=>{
+  startPlayback();
+  if(playing)setQuietMode(true);
+};
 quietExit.onclick=()=>setQuietMode(false);
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape'&&!quietScreen.hidden)setQuietMode(false);
@@ -605,14 +608,11 @@ function stopPlayback() {
   if (ready) player.stopVideo();
   const button = $('#play');
   if (button) button.textContent = '▶';
+  if (!quietScreen.hidden) setQuietMode(false);
 }
 
-function toggle() {
-  if (playing) {
-    stopPlayback();
-    return;
-  }
-
+function startPlayback() {
+  if (playing) return;
   if (isYT(frame().url) && !ready) {
     note(youtubeLoadingMessage);
     inject();
@@ -626,6 +626,11 @@ function toggle() {
   const button = $('#play');
   if (button) button.textContent = '❚❚';
   sync();
+}
+
+function toggle() {
+  if (playing) stopPlayback();
+  else startPlayback();
 }
 
 let playButton=$('#play');if(playButton)playButton.onclick=toggle;document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='s'&&e.altKey){e.preventDefault();settings()}});try{draw();inject();tick();remote();setInterval(tick,500);setInterval(()=>remote(),15000);window.addEventListener('focus',()=>remote());document.addEventListener('visibilitychange',()=>{if(!document.hidden)remote()})}catch(error){console.error(error);note('Не удалось загрузить расписание — очистите сохранённые данные сайта и обновите страницу',true)}
