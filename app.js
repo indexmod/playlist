@@ -24,11 +24,14 @@ function remote(force=false){
   if(!API)return;
   if(refreshing&&!force)return refreshing;
   const request=(async()=>{
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),12000);
+    const options={cache:'no-store',signal:controller.signal};
     try{
-      let response=await fetch(API+'live',{cache:'no-store'});
+      let response=await fetch(API+'live',options);
       let snapshot;
       if(response.status===404){
-        response=await fetch(API,{cache:'no-store'});
+        response=await fetch(API,options);
         if(response.ok)snapshot={schedule:await response.json()};
       }else if(response.ok){
         snapshot=await response.json();
@@ -47,6 +50,7 @@ function remote(force=false){
         note('Не удалось обновить расписание',true);
       }
     }finally{
+      clearTimeout(timeout);
       if(refreshing===request)refreshing=null;
     }
   })();
@@ -301,7 +305,47 @@ function previewCardTitle(value, saved = {}) {
 }
 
 const slotWrites = new Set();
+const DRAFT_KEY = KEY + ':slot-drafts';
 const unsavedSlots = new Map();
+try {
+  const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY)) || {};
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (/^(4[89]|[56]\d|7[01])$/.test(key) && draft && typeof draft.url === 'string') unsavedSlots.set(key, draft);
+  }
+} catch {}
+
+function keepDraft(key, slot) {
+  if (slot) unsavedSlots.set(key, slot);
+  else unsavedSlots.delete(key);
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(Object.fromEntries(unsavedSlots)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sameSlot(saved, slot) {
+  return saved && ['url', 'originalTitle', 'start', 'userTitle', 'author', 'busy']
+    .every(field => saved[field] === slot[field]);
+}
+
+// A request can time out after the Worker has stored it. Read it back, never retry a write blindly.
+async function confirmedSlot(key, clear, slot) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6500);
+  try {
+    const response = await fetch(API, {signal: controller.signal, cache: 'no-store'});
+    if (!response.ok) return false;
+    const schedule = await response.json();
+    if (schedule?.version !== 2 || !schedule.slots) return false;
+    return clear ? !schedule.slots[key] : sameSlot(schedule.slots[key], slot);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 function edit(key){
   if($('#editor').open)return;
@@ -319,44 +363,76 @@ function edit(key){
   form.start.value=x.start||0;
   previewCardTitle(x.url || '', x);
   $('#clear-cell').hidden=!state.slots[key];
-  editorError();
+  editorError(unsavedSlots.has(key) ? 'Открыт несохранённый черновик. Нажмите «Сохранить», чтобы отправить его в эфир.' : '');
   $('#editor').showModal();
 }
+$('#editor').addEventListener('cancel', event => {
+  if (slotWrites.has(selected)) event.preventDefault();
+});
+
 async function updateSlot(method, slot) {
   const key = selected;
   if (slotWrites.has(key)) return;
 
   const clear = method === 'DELETE';
+  const draftStored = clear ? false : keepDraft(key, slot);
+  const form = $('#editor-form');
+  const controls = [...form.elements].filter(control => !control.disabled);
+  const submit = form.querySelector('button[value="default"]');
+  const submitLabel = submit.textContent;
   slotWrites.add(key);
-  $('#editor').close();
+  controls.forEach(control => { control.disabled = true; });
+  form.setAttribute('aria-busy', 'true');
+  submit.textContent = clear ? 'Очищаем…' : 'Сохраняем…';
+  editorError();
   note(clear ? 'Очищаем ячейку' : 'Сохраняем программу');
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
+  let status = 0;
+  let saved = false;
   try {
     const response = await fetch(API + 'slots/' + key, {
       method,
       signal: controller.signal,
       ...(clear ? {} : {headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot})})
     });
-    if (!response.ok) throw Error();
-
-    unsavedSlots.delete(key);
-    if (clear) delete state.slots[key];
-    else state.slots[key] = {...slot, type: 'program'};
-    updateSchedule();
-    tick();
-    note(clear ? 'Ячейка очищена' : 'Программа сохранена');
-    remote(true);
-  } catch (error) {
-    if (!clear) unsavedSlots.set(key, slot);
-    if (error?.name === 'AbortError') {
-      note('Сервер не ответил вовремя — откройте ячейку, чтобы повторить', true);
-    } else {
-      note(clear ? 'Не удалось очистить ячейку' : 'Не удалось сохранить программу — откройте ячейку, чтобы повторить', true);
-    }
+    status = response.status;
+    saved = response.ok;
+  } catch {
+    // Network and timeout failures do not tell us whether the server committed.
   } finally {
     clearTimeout(timeout);
+  }
+
+  try {
+    if (!saved && (!status || status >= 500)) {
+      submit.textContent = 'Проверяем…';
+      saved = await confirmedSlot(key, clear, slot);
+    }
+    if (saved) {
+      keepDraft(key, null);
+      if (clear) delete state.slots[key];
+      else state.slots[key] = {...slot, type: 'program'};
+      updateSchedule();
+      tick();
+      $('#editor').close();
+      note(clear ? 'Ячейка очищена' : 'Программа сохранена');
+      remote(true);
+    } else {
+      const problem = controller.signal.aborted
+        ? 'Сервер не ответил вовремя. Сохранение не подтверждено.'
+        : status >= 400 && status < 500
+          ? 'Сервер отклонил запрос (код ' + status + ').'
+          : 'Нет подтверждения от сервера.';
+      const draftMessage = draftStored ? ' Черновик остался в этом браузере.' : '';
+      editorError(problem + draftMessage + ' Попробуйте ещё раз.');
+      note(clear ? 'Очистка не подтверждена' : 'Сохранение не подтверждено', true);
+    }
+  } finally {
+    submit.textContent = submitLabel;
+    form.removeAttribute('aria-busy');
+    controls.forEach(control => { control.disabled = false; });
     slotWrites.delete(key);
   }
 }
